@@ -3,7 +3,7 @@ export interface ClipboardValue {
   expiresAt: string | null
 }
 
-function clipboardConfig(event: Parameters<typeof useRuntimeConfig>[0]) {
+export function siteServiceConfig(event: Parameters<typeof useRuntimeConfig>[0], path: string) {
   const { clipboardServiceUrl, clipboardServiceToken } = useRuntimeConfig(event)
 
   if (!clipboardServiceUrl || !clipboardServiceToken) {
@@ -11,13 +11,13 @@ function clipboardConfig(event: Parameters<typeof useRuntimeConfig>[0]) {
   }
 
   return {
-    url: `${clipboardServiceUrl.replace(/\/$/, '')}/clipboard`,
+    url: `${clipboardServiceUrl.replace(/\/$/, '')}${path}`,
     headers: { 'x-clipboard-token': clipboardServiceToken },
   }
 }
 
 export async function readClipboard(event: Parameters<typeof useRuntimeConfig>[0]): Promise<ClipboardValue> {
-  const { url, headers } = clipboardConfig(event)
+  const { url, headers } = siteServiceConfig(event, '/clipboard')
 
   try {
     return await $fetch<ClipboardValue>(url, { headers })
@@ -28,7 +28,7 @@ export async function readClipboard(event: Parameters<typeof useRuntimeConfig>[0
 }
 
 export async function writeClipboard(event: Parameters<typeof useRuntimeConfig>[0], text: string): Promise<ClipboardValue> {
-  const { url, headers } = clipboardConfig(event)
+  const { url, headers } = siteServiceConfig(event, '/clipboard')
 
   try {
     return await $fetch<ClipboardValue>(url, { method: 'POST', headers, body: { text } })

@@ -61,3 +61,15 @@ pnpm build
 pnpm build
 pnpm preview
 ```
+
+## Sunset Crossing
+
+Open the game from Projects or at `/project/sunset-crossing`. The pixel-art game is inspired by [Hunor Márton’s Crossy Road](https://codepen.io/HunorMarton/pen/JwWLJo). The board shows the ten highest scores. Each nickname keeps its furthest lane, with ties sorted by nickname. Anyone can play under a nickname.
+
+The game uses the same service URL and token as the clipboard. For local play with a shared board, copy `.env.example` to `.env`, set a matching token, and run the service alongside Nuxt:
+
+```sh
+CLIPBOARD_SERVICE_TOKEN=replace-with-a-long-random-secret python3 deploy/clipboard-service.py
+```
+
+Scores persist in `.data/crossing.sqlite3` locally. On the existing host, install the updated service script and systemd unit, reload systemd and restart the service. The unit supplies a writable state directory at `/var/lib/m4n9o`. Deploy the Nuxt change with the existing service settings.

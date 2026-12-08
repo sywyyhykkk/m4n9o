@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Single shared, temporary clipboard for the M4N9O site."""
+"""Shared clipboard and Sunset Crossing scoreboard for the M4N9O site."""
 
 import hmac
 import json
 import os
+import sqlite3
 import threading
 import time
+import unicodedata
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 
 TOKEN = os.environ["CLIPBOARD_SERVICE_TOKEN"]
@@ -44,6 +48,21 @@ def current_value():
         return {"text": text, "expiresAt": expiry}
 
 
+def crossing_scores(entry=None):
+    directory = Path(os.environ.get("STATE_DIRECTORY", ".data"))
+    directory.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(directory / "crossing.sqlite3")) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS scores (name TEXT PRIMARY KEY, score INTEGER NOT NULL)")
+        if entry is not None:
+            db.execute(
+                "INSERT INTO scores VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
+                "score = excluded.score WHERE excluded.score > scores.score", entry
+            )
+        return [{"name": name, "score": score} for name, score in db.execute(
+            "SELECT name, score FROM scores ORDER BY score DESC, name LIMIT 10"
+        )]
+
+
 class ClipboardHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -65,13 +84,47 @@ class ClipboardHandler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
+        if self.path == "/crossing":
+            if self.authorized():
+                self.handle_crossing(write=False)
+            return
         if self.path != "/clipboard":
             self.respond(404, {"error": "Not found"})
         elif self.authorized():
             self.respond(200, current_value())
 
+    def handle_crossing(self, write):
+        entry = None
+        if write:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 1024:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                name, score = body["name"], body["score"]
+                if not isinstance(name, str):
+                    raise ValueError()
+                name = unicodedata.normalize("NFC", name.strip())
+                if not 1 <= len(name) <= 20 or not name.isprintable():
+                    raise ValueError()
+                if type(score) is not int or not 0 <= score <= 1000000:
+                    raise ValueError()
+                entry = (name, score)
+            except (ValueError, KeyError, TypeError):
+                self.respond(400, {"error": "Invalid name or score"})
+                return
+        try:
+            self.respond(200, crossing_scores(entry))
+        except (OSError, sqlite3.Error):
+            self.respond(503, {"error": "Scoreboard unavailable"})
+
     def do_POST(self):
         global text, expires_at, generation, clear_timer
+
+        if self.path == "/crossing":
+            if self.authorized():
+                self.handle_crossing(write=True)
+            return
 
         if self.path != "/clipboard":
             self.respond(404, {"error": "Not found"})

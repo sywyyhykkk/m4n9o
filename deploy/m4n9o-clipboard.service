@@ -11,6 +11,7 @@ ExecStart=/usr/bin/python3 /opt/m4n9o-clipboard/clipboard-service.py
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes
+StateDirectory=m4n9o
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict

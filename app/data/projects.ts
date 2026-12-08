@@ -1,11 +1,19 @@
 export interface Project {
   name: string
   repository: string
+  kind?: 'game'
   role: string
   url: `https://github.com/${string}` | `/${string}`
 }
 
 export const projects: Project[] = [
+  {
+    name: 'Sunset Crossing',
+    repository: 'm4n9o / sunset-crossing',
+    role: 'Arcade game',
+    kind: 'game',
+    url: '/project/sunset-crossing',
+  },
   {
     name: 'Magpie Screen',
     repository: 'sywyyhykkk/magpie-screen',

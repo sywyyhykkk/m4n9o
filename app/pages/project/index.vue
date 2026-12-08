@@ -41,7 +41,7 @@ useSeoMeta({
             <div class="project-card__body">
               <div class="project-card__meta">
                 <span>{{ project.role }}</span>
-                <span>{{ project.url.startsWith('http') ? 'GitHub' : 'Live gallery' }}</span>
+                <span>{{ project.url.startsWith('http') ? 'GitHub' : project.kind === 'game' ? 'Playable' : 'Live gallery' }}</span>
               </div>
 
               <h2>{{ project.name }}</h2>
@@ -53,9 +53,9 @@ useSeoMeta({
               :href="project.url"
               :target="project.url.startsWith('http') ? '_blank' : undefined"
               :rel="project.url.startsWith('http') ? 'noopener noreferrer' : undefined"
-              :aria-label="project.url.startsWith('http') ? `Open ${project.name} on GitHub in a new tab` : `Open ${project.name} gallery`"
+              :aria-label="project.url.startsWith('http') ? `Open ${project.name} on GitHub in a new tab` : `Open ${project.name}`"
             >
-              {{ project.url.startsWith('http') ? 'View repository' : 'View gallery' }}
+              {{ project.url.startsWith('http') ? 'View repository' : project.kind === 'game' ? 'Play game' : 'View gallery' }}
               <span aria-hidden="true">{{ project.url.startsWith('http') ? '↗' : '→' }}</span>
             </a>
           </article>
