@@ -1,1 +1,4 @@
-export default defineEventHandler(event => crossingLeaderboard(event))
+export default defineEventHandler(event => {
+  setHeader(event, 'Cache-Control', 'no-store')
+  return crossingLeaderboard(event, getQuery(event).season === 'classic')
+})

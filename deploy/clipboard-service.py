@@ -48,19 +48,34 @@ def current_value():
         return {"text": text, "expiresAt": expiry}
 
 
-def crossing_scores(entry=None):
+def crossing_scores(legacy, entry=None):
     directory = Path(os.environ.get("STATE_DIRECTORY", ".data"))
     directory.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(directory / "crossing.sqlite3")) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS scores (name TEXT PRIMARY KEY, score INTEGER NOT NULL)")
+        table = "scores" if legacy else "scores_v2"
+        db.execute(f"CREATE TABLE IF NOT EXISTS {table} (name TEXT PRIMARY KEY, score INTEGER NOT NULL)")
         if entry is not None:
-            db.execute(
-                "INSERT INTO scores VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
-                "score = excluded.score WHERE excluded.score > scores.score", entry
-            )
-        return [{"name": name, "score": score} for name, score in db.execute(
-            "SELECT name, score FROM scores ORDER BY score DESC, name LIMIT 10"
+            name, score, run_id, expires = entry
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS crossing_runs "
+                       "(id TEXT PRIMARY KEY, score INTEGER, record INTEGER, expires INTEGER)")
+            db.execute("DELETE FROM crossing_runs WHERE expires < ?", (int(time.time() * 1000) - 60000,))
+            receipt = db.execute("SELECT score, record FROM crossing_runs WHERE id = ?", (run_id,)).fetchone()
+            if receipt:
+                if receipt[0] != score:
+                    return None
+                record = bool(receipt[1])
+            else:
+                changed = db.execute(
+                    "INSERT INTO scores_v2 VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
+                    "score = excluded.score WHERE excluded.score > scores_v2.score", (name, score)
+                )
+                record = changed.rowcount == 1 and score > 0
+                db.execute("INSERT INTO crossing_runs VALUES (?, ?, ?, ?)", (run_id, score, record, expires))
+        entries = [{"name": name, "score": score} for name, score in db.execute(
+            f"SELECT name, score FROM {table} ORDER BY score DESC, name LIMIT 10"
         )]
+        return entries if entry is None else {"entries": entries, "record": record}
 
 
 class ClipboardHandler(BaseHTTPRequestHandler):
@@ -84,7 +99,7 @@ class ClipboardHandler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
-        if self.path == "/crossing":
+        if self.path in ("/crossing", "/crossing/v2"):
             if self.authorized():
                 self.handle_crossing(write=False)
             return
@@ -109,19 +124,26 @@ class ClipboardHandler(BaseHTTPRequestHandler):
                     raise ValueError()
                 if type(score) is not int or not 0 <= score <= 1000000:
                     raise ValueError()
-                entry = (name, score)
+                run_id, expires = body["id"], body["expires"]
+                if not isinstance(run_id, str) or len(run_id) != 36 or type(expires) is not int:
+                    raise ValueError()
+                entry = (name, score, run_id, expires)
             except (ValueError, KeyError, TypeError):
                 self.respond(400, {"error": "Invalid name or score"})
                 return
         try:
-            self.respond(200, crossing_scores(entry))
+            result = crossing_scores(self.path == "/crossing", entry)
+            if result is None:
+                self.respond(409, {"error": "Run already submitted"})
+            else:
+                self.respond(200, result)
         except (OSError, sqlite3.Error):
             self.respond(503, {"error": "Scoreboard unavailable"})
 
     def do_POST(self):
         global text, expires_at, generation, clear_timer
 
-        if self.path == "/crossing":
+        if self.path == "/crossing/v2":
             if self.authorized():
                 self.handle_crossing(write=True)
             return

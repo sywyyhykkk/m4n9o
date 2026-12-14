@@ -1,28 +1,43 @@
 <script setup lang="ts">
-import { Crossing, type Direction } from '~/game/crossing/game'
-import { playerName, type CrossingScore } from '#shared/crossing'
-import { drawScene } from '~/game/crossing/scene'
+import { Crossing, tickMs, type Direction, type Input } from '#shared/crossing-game'
+import { playerName, type CrossingRun, type CrossingResult, type CrossingScore } from '#shared/crossing'
+import { drawScene, impactPosition } from '~/game/crossing/scene'
 
 useSeoMeta({ title: 'Sunset Crossing — M4N9O', description: 'Hop through sunset traffic and chase a spot on the high score board.' })
 const canvas = useTemplateRef('canvas')
 const nameInput = useTemplateRef('nameInput')
-const phase = ref<'ready' | 'playing' | 'over'>('ready')
+const phase = ref<'ready' | 'starting' | 'playing' | 'crash' | 'over'>('ready')
 const name = ref('')
 const player = ref('')
 const score = ref(0)
 const entries = ref<CrossingScore[]>([])
+const classic = ref(false)
 const boardStatus = ref<'loading' | 'ready' | 'error'>('loading')
-const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error' | 'invalid'>('idle')
+const practice = ref(false)
+const record = ref(false)
+const milestone = ref(0)
+const locked = computed(() => ['starting', 'playing', 'crash'].includes(phase.value) || saveStatus.value === 'saving')
+const statusLabel = computed(() => {
+  if (phase.value === 'starting') return 'Starting…'
+  if (phase.value === 'playing') return practice.value ? 'Practice · offline' : 'On the road'
+  return phase.value === 'ready' ? 'Ready to play' : 'Run complete'
+})
 const controls = [
   { dir: 'left', label: '←' }, { dir: 'up', label: '↑' },
   { dir: 'down', label: '↓' }, { dir: 'right', label: '→' },
 ] as const
-const keys: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', a: 'left', s: 'down', d: 'right' }
-let game = new Crossing()
+const keys: Record<string, Direction> = { arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right', w: 'up', a: 'left', s: 'down', d: 'right' }
+let game = new Crossing(Math.floor(Math.random() * 2 ** 32))
 let ctx: CanvasRenderingContext2D | null = null
 let frame = 0
-let lastTime = 0
+let startedAt = 0
 let revision = 0
+let run: CrossingRun | null = null
+let inputs: Input[] = []
+let crashTimer: number | undefined
+let milestoneTimer: number | undefined
+let disposed = false
 const nameError = ref('')
 const canvasError = ref(false)
 
@@ -30,7 +45,9 @@ async function refresh() {
   const request = ++revision
   boardStatus.value = 'loading'
   try {
-    const data = await $fetch<typeof entries.value>('/api/crossing/scores')
+    const data = await $fetch<CrossingScore[]>('/api/crossing/scores', {
+      query: { season: classic.value ? 'classic' : 'current' },
+    })
     if (request === revision) {
       entries.value = data
       boardStatus.value = 'ready'
@@ -40,26 +57,30 @@ async function refresh() {
     if (request === revision) boardStatus.value = 'error'
   }
 }
+
 async function save() {
-  if (saveStatus.value === 'saving') return
-  const request = ++revision
+  if (!run || saveStatus.value === 'saving') return
   saveStatus.value = 'saving'
   try {
-    const data = await $fetch<typeof entries.value>('/api/crossing/scores', {
-      method: 'POST', body: { name: player.value, score: score.value },
+    const data = await $fetch<CrossingResult>('/api/crossing/scores', {
+      method: 'POST', body: { run, inputs, end: game.tick }, timeout: 8000,
     })
-    if (request === revision) {
-      entries.value = data
+    record.value = data.record
+    if (!classic.value) {
+      revision++
+      entries.value = data.entries
       boardStatus.value = 'ready'
     }
     saveStatus.value = 'saved'
   }
-  catch {
-    saveStatus.value = 'error'
+  catch (error) {
+    const status = (error as { statusCode?: number }).statusCode
+    saveStatus.value = status === 400 || status === 409 ? 'invalid' : 'error'
   }
 }
-function play() {
-  if (phase.value === 'playing' || saveStatus.value === 'saving' || !ctx) return
+
+async function play() {
+  if (locked.value || !ctx) return
   const trimmed = playerName(name.value)
   if (!trimmed) {
     nameError.value = 'Enter a name with 1–20 visible characters.'
@@ -70,43 +91,72 @@ function play() {
   name.value = player.value = trimmed
   try { localStorage.setItem('crossing-name', trimmed) }
   catch { /* The run also works without browser storage. */ }
-  game = new Crossing()
+  phase.value = 'starting'
+  record.value = false
+  saveStatus.value = 'idle'
+  try {
+    run = await $fetch<CrossingRun>('/api/crossing/start', { method: 'POST', body: { name: trimmed }, timeout: 5000 })
+  }
+  catch {
+    run = null
+  }
+  if (disposed) return
+  practice.value = !run
+  game = new Crossing(run?.seed ?? Math.floor(Math.random() * 2 ** 32))
+  inputs = []
   score.value = 0
   phase.value = 'playing'
-  saveStatus.value = 'idle'
-  lastTime = 0
+  startedAt = performance.now()
   canvas.value?.focus({ preventScroll: true })
   canvas.value?.scrollIntoView({ block: 'nearest' })
   frame = requestAnimationFrame(animate)
 }
-function move(dir: Direction) {
-  if (phase.value === 'playing') game.move(dir)
-}
-function onKey(event: KeyboardEvent) {
-  if (phase.value !== 'playing' || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLInputElement) return
-  const dir = keys[event.key]
-  if (!dir) return
-  event.preventDefault()
-  move(dir)
-}
-function animate(now: number) {
-  const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.04) : 0
-  lastTime = now
-  if (phase.value === 'playing') {
-    game.tick(dt)
+
+function advance() {
+  game.advanceTo(Math.floor((performance.now() - startedAt) / tickMs))
+  if (score.value !== game.best) {
     score.value = game.best
-    if (!game.alive) {
-      phase.value = 'over'
-      void save()
+    if (score.value % 25 === 0) {
+      milestone.value = score.value
+      window.clearTimeout(milestoneTimer)
+      milestoneTimer = window.setTimeout(() => { milestone.value = 0 }, 1200)
     }
   }
+}
+
+function move(dir: Direction) {
+  if (phase.value !== 'playing') return
+  advance()
+  if (!game.move(dir)) return
+  // Simultaneous corrections replace the buffered direction for this tick.
+  if (inputs.at(-1)?.[0] === game.tick) inputs.pop()
+  inputs.push([game.tick, dir])
+}
+
+function onKey(event: KeyboardEvent) {
+  if (phase.value !== 'playing' || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLInputElement) return
+  const dir = keys[event.key.toLowerCase()]
+  if (!dir) {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+    return
+  }
+  event.preventDefault()
+  if (!event.repeat) move(dir)
+}
+
+function animate() {
+  advance()
   if (ctx) drawScene(ctx, game)
-  if (phase.value === 'over') {
-    frame = 0
+  if (!game.alive) {
+    phase.value = 'crash'
+    milestone.value = 0
+    void save()
+    crashTimer = window.setTimeout(() => { phase.value = 'over' }, 430)
     return
   }
   frame = requestAnimationFrame(animate)
 }
+
 onMounted(() => {
   try { name.value = localStorage.getItem('crossing-name') ?? '' }
   catch { /* Name entry remains available. */ }
@@ -117,7 +167,10 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('keydown', onKey)
+  window.clearTimeout(crashTimer)
+  window.clearTimeout(milestoneTimer)
   cancelAnimationFrame(frame)
 })
 </script>
@@ -134,27 +187,48 @@ onBeforeUnmount(() => {
       <div class="arcade-grid">
         <section class="cabinet" aria-label="Game">
           <div class="cab-top">
-            <strong><i class="lamp" /> {{ phase === 'playing' ? 'On the road' : phase === 'over' ? 'Run complete' : 'Ready to play' }}</strong>
+            <strong><i class="lamp" /> {{ statusLabel }}</strong>
             <span>Score <b>{{ score.toString().padStart(3, '0') }}</b></span>
           </div>
-          <div class="glass">
+          <div class="glass" :class="{ impact: phase === 'crash' }">
             <canvas ref="canvas" width="480" height="304" tabindex="-1" aria-label="Cross the roads with the arrow keys or the four direction buttons." />
+            <span v-if="milestone" class="milestone" role="status">{{ milestone }} lanes!</span>
+            <div
+              v-if="phase === 'crash' || (phase === 'over' && record)"
+              :key="phase"
+              class="burst"
+              :class="{ confetti: phase === 'over' }"
+              :style="phase === 'crash' ? impactPosition(game) : undefined"
+              aria-hidden="true"
+            >
+              <i v-for="n in 16" :key="n" :style="{ '--angle': (n * 22.5) + 'deg', '--distance': (n % 2 ? 60 : 90) + 'px' }" />
+            </div>
             <div v-if="phase === 'over' || canvasError" class="result" role="status">
               <template v-if="canvasError">The game needs a browser with Canvas support.</template>
-              <template v-else><small>Game over</small><b>{{ score }} {{ score === 1 ? 'lane' : 'lanes' }}</b></template>
+              <template v-else><small>{{ record ? 'New personal best!' : 'Game over' }}</small><b>{{ score }} {{ score === 1 ? 'lane' : 'lanes' }}</b></template>
             </div>
           </div>
           <div class="deck">
             <form @submit.prevent="play">
               <label for="player-name">Player name</label>
               <div class="entry">
-                <input id="player-name" ref="nameInput" v-model="name" autocomplete="nickname" placeholder="Your nickname" :disabled="phase === 'playing' || saveStatus === 'saving'" :aria-invalid="!!nameError" @input="nameError = ''">
-                <button class="start" :disabled="canvasError || phase === 'playing' || saveStatus === 'saving'">{{ phase === 'over' ? 'Play again' : phase === 'playing' ? 'Playing' : 'Start game' }}</button>
+                <input id="player-name" ref="nameInput" v-model="name" autocomplete="nickname" placeholder="Your nickname" :disabled="locked" :aria-invalid="!!nameError" @input="nameError = ''">
+                <button class="start" :disabled="canvasError || locked">{{ phase === 'over' ? 'Play again' : phase === 'starting' ? 'Starting…' : locked ? 'Playing' : 'Start game' }}</button>
               </div>
               <p v-if="nameError" role="alert">{{ nameError }}</p>
             </form>
             <div class="pad" aria-label="Movement controls">
-              <button v-for="key in controls" :key="key.dir" type="button" :aria-label="`Move ${key.dir}`" :disabled="phase !== 'playing'" @click="move(key.dir)">{{ key.label }}</button>
+              <button
+                v-for="key in controls"
+                :key="key.dir"
+                type="button"
+                :aria-label="`Move ${key.dir}`"
+                :disabled="phase !== 'playing'"
+                @pointerdown.left.prevent="move(key.dir)"
+                @click="!$event.detail && move(key.dir)"
+              >
+                {{ key.label }}
+              </button>
             </div>
           </div>
         </section>
@@ -162,27 +236,30 @@ onBeforeUnmount(() => {
           <div class="sign">
             <div class="checker" aria-hidden="true" />
             <h2 id="scores-title">High scores</h2>
-            <p>All-time top 10</p>
+            <p>{{ classic ? 'Classic' : 'Current' }} · Top 10</p>
+            <button class="season" type="button" @click="classic = !classic; refresh()">{{ classic ? 'View current scores' : 'View classic scores' }}</button>
           </div>
           <div class="score-body">
             <div class="columns" aria-hidden="true"><span>Player</span><span>Lanes</span></div>
             <p v-if="boardStatus === 'loading'" class="empty">Fetching scores…</p>
             <p v-else-if="boardStatus === 'error'" class="empty">Board unavailable. <button type="button" @click="refresh">Try again</button></p>
-            <p v-else-if="!entries.length" class="empty">First one across? Finish a run to put your name here.</p>
+            <p v-else-if="!entries.length" class="empty">{{ classic ? 'No classic scores yet.' : 'First one across? Finish a run to put your name here.' }}</p>
             <ol v-else>
               <li v-for="(entry, i) in entries" :key="entry.name" :class="{ mine: entry.name === player }">
                 <small>{{ String(i + 1).padStart(2, '0') }}</small><span>{{ entry.name }}</span><b>{{ entry.score }}</b>
               </li>
             </ol>
             <div v-if="phase === 'over'" class="save" aria-live="polite">
-              <span v-if="saveStatus === 'saving'">Saving score…</span>
-              <span v-else-if="saveStatus === 'saved'">Score saved for {{ player }}.</span>
+              <span v-if="practice">Practice run. Scores are offline.</span>
+              <span v-else-if="saveStatus === 'invalid'">This run couldn’t be verified.</span>
+              <span v-else-if="saveStatus === 'saving'">Saving score…</span>
+              <span v-else-if="saveStatus === 'saved'">Current score saved for {{ player }}.</span>
               <template v-else-if="saveStatus === 'error'">Score couldn’t be saved. <button type="button" @click="save">Retry save</button></template>
             </div>
           </div>
         </aside>
       </div>
-      <footer><p><b>How to play</b> Use the arrow keys, WASD, or the buttons. Dodge traffic and go around trees. Your furthest lane counts.</p>
+      <footer><p><b>How to play</b> Tap once per hop with the arrow keys, WASD, or the buttons. Tap just before landing to chain hops. Watch for red highway signals. Your furthest lane counts.</p>
         <a href="https://codepen.io/HunorMarton/pen/JwWLJo" target="_blank" rel="noopener noreferrer">Inspired by Hunor Márton’s Crossy Road ↗</a>
       </footer>
     </div>
@@ -218,6 +295,28 @@ h1 em { font-style: italic; color: #ae432f; }
 .glass { position: relative; border: 2px solid #132e30; border-radius: 5px; overflow: hidden; background: #ffc592; }
 canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 canvas:focus { outline: none; }
+.season { margin-top: 5px; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.milestone { position: absolute; top: 6%; left: 50%; transform: translateX(-50%); background: #254843; color: #ffdf9b; padding: 5px 14px; border-radius: 6px; font-weight: 800; }
+.impact canvas { animation: bump 240ms ease-out; }
+.burst { position: absolute; z-index: 1; pointer-events: none; top: 50%; left: 50%; }
+.burst i { position: absolute; width: 6px; height: 6px; background: #ffcc71; animation: fly 420ms ease-out both; }
+.burst i:nth-child(3n) { background: #f37852; }
+.burst i:nth-child(3n + 1) { background: #fff9cf; }
+.confetti i { animation-duration: 1100ms; height: 11px; }
+.confetti i:nth-child(even) { background: #86e6bc; }
+@keyframes bump {
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(3px); }
+  75% { transform: translateX(-2px); }
+}
+@keyframes fly {
+  from { transform: rotate(var(--angle)) translateY(0); }
+  to { transform: rotate(var(--angle)) translateY(var(--distance)); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .impact canvas { animation: none; }
+  .burst { display: none; }
+}
 .result { position: absolute; inset: 0; display: grid; place-content: center; gap: 4px; text-align: center; color: #fff0ca; background: #203632a6; }
 .result small { font-weight: 700; letter-spacing: .15em; text-transform: uppercase; }
 .result b { font-size: clamp(22px,4vw,48px); }

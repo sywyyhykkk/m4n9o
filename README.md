@@ -51,7 +51,7 @@ pnpm dev
 ```bash
 pnpm lint
 pnpm typecheck
-node --test scripts/sync-uigly.test.mjs
+node --test scripts/*.test.mjs
 pnpm build
 ```
 
@@ -65,6 +65,10 @@ pnpm preview
 ## Sunset Crossing
 
 Open the game from Projects or at `/project/sunset-crossing`. The pixel-art game is inspired by [Hunor Márton’s Crossy Road](https://codepen.io/HunorMarton/pen/JwWLJo). The board shows the ten highest scores. Each nickname keeps its furthest lane, with ties sorted by nickname. Anyone can play under a nickname.
+
+A hop lasts 160 ms. A fresh press in the last 60 ms queues one more hop. The latest direction wins. Holding a key never chains hops. Longer roads and tighter traffic appear as the player advances, with occasional wider rest stops. Red arrows warn of oncoming express traffic.
+
+The server issues a signed map seed and run ID at the start of each ranked game. It replays the input timestamps using the same 10 ms simulation as the browser and computes the score on collision. Ranked tickets expire after two hours. If the start request fails, the player can still practice offline. The current board uses `scores_v2` and the Classic tab reads the original `scores` table. Deploy the Python service and Nuxt together for this version.
 
 The game uses the same service URL and token as the clipboard. For local play with a shared board, copy `.env.example` to `.env`, set a matching token, and run the service alongside Nuxt:
 
