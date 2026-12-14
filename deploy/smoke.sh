@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run the built app against an isolated, temporary scoreboard.
+set -euo pipefail
+work=$(mktemp -d)
+cleanup() {
+  if [[ -n ${web_pid:-} ]]; then kill "$web_pid" 2>/dev/null || true; fi
+  if [[ -n ${api_pid:-} ]]; then kill "$api_pid" 2>/dev/null || true; fi
+  wait 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+export STATE_DIRECTORY="$work"
+export CLIPBOARD_SERVICE_TOKEN="local-smoke-test"
+export CLIPBOARD_SERVICE_PORT=18765
+export NUXT_CLIPBOARD_SERVICE_TOKEN="$CLIPBOARD_SERVICE_TOKEN"
+export NUXT_CLIPBOARD_SERVICE_URL="http://127.0.0.1:$CLIPBOARD_SERVICE_PORT"
+export NITRO_HOST=127.0.0.1 NITRO_PORT=13000
+base="http://$NITRO_HOST:$NITRO_PORT"
+
+python3 deploy/clipboard-service.py &
+api_pid=$!
+node .output/server/index.mjs &
+web_pid=$!
+curl --fail --silent --retry 8 --retry-connrefused --retry-delay 1 \
+  "$base/project/sunset-crossing" -o "$work/game.html"
+kill -0 "$api_pid" "$web_pid"
+curl -fsS "$base/m4n9o-release.txt" | grep -Fxq "$GITHUB_SHA"
+grep -q 'Sunset Crossing' "$work/game.html"
+curl -fsS "$base/api/crossing/scores" | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
+curl -fsS "$base/api/crossing/start" -H 'Content-Type: application/json' -d '{"name":"CI"}' |
+  python3 -c 'import json,sys; assert json.load(sys.stdin)["signature"]'

@@ -1,0 +1,110 @@
+name: M4N9O CI and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Action to run on main
+        type: choice
+        required: true
+        default: check
+        options: [check, deploy, rollback]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: inputs.operation != 'rollback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile
+      - name: Check sources and run tests
+        run: |
+          python3 -m py_compile deploy/clipboard-service.py deploy/release.py
+          python3 deploy/test_release.py
+          pnpm lint
+          pnpm typecheck
+          node --test scripts/*.test.mjs
+      - name: Build and smoke-test both services
+        run: |
+          echo "$GITHUB_SHA" > public/m4n9o-release.txt
+          pnpm build
+          bash deploy/smoke.sh
+          tar -czf release.tar.gz .output deploy/clipboard-service.py
+      - name: Save verified release
+        if: >-
+          vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || inputs.operation == 'deploy')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  production:
+    needs: verify
+    if: >-
+      !cancelled() && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      ((needs.verify.result == 'success' && (github.event_name == 'push' || inputs.operation == 'deploy')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'))
+    environment: Production
+    concurrency:
+      group: m4n9o-production
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download this run's verified release
+        if: inputs.operation != 'rollback'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Check main is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$head_sha" = "$GITHUB_SHA" || { echo 'main has advanced. Run from the latest main.'; exit 1; }
+      - name: Switch release and check the public site
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          OPERATION: ${{ inputs.operation || 'deploy' }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?}" "${DEPLOY_USER:?}" "${DEPLOY_KEY:?}" "${DEPLOY_KNOWN_HOSTS:?}"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          remote=(ssh -T -p "$DEPLOY_PORT" -i "$ssh_dir/key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST")
+          if [[ "$OPERATION" == rollback ]]; then
+            "${remote[@]}" rollback
+          else
+            "${remote[@]}" "deploy $GITHUB_SHA" < release.tar.gz
+          fi
