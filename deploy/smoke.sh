@@ -26,6 +26,23 @@ curl --fail --silent --retry 8 --retry-connrefused --retry-delay 1 \
 kill -0 "$api_pid" "$web_pid"
 curl -fsS "$base/m4n9o-release.txt" | grep -Fxq "$GITHUB_SHA"
 grep -q 'Sunset Crossing' "$work/game.html"
+grep -q '/manifest.webmanifest' "$work/game.html"
+curl -fsS "$base/manifest.webmanifest" -o "$work/manifest.json"
+python3 - "$work/manifest.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+assert manifest["start_url"] == "/c"
+assert {icon["src"] for icon in manifest["icons"]} == {
+    "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png"
+}
+PY
+for icon in apple-touch-icon.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png; do
+  curl -fsS "$base/$icon" -o "$work/icon.png"
+  cmp "$work/icon.png" "public/$icon"
+done
+curl -fsS "$base/api/crossing/scores?season=classic" | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 curl -fsS "$base/api/crossing/scores" | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 curl -fsS "$base/api/crossing/start" -H 'Content-Type: application/json' -d '{"name":"CI"}' |
   python3 -c 'import json,sys; assert json.load(sys.stdin)["signature"]'
