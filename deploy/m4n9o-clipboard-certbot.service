@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew M4N9O clipboard IP HTTPS certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/m4n9o-certbot/bin/certbot renew --quiet --config-dir /etc/m4n9o-letsencrypt --work-dir /var/lib/m4n9o-letsencrypt --logs-dir /var/log/m4n9o-letsencrypt

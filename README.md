@@ -32,6 +32,17 @@ The UIgly repository has a separate Vercel hook. To refresh the self-hosted gall
 
 The Nuxt API forwards requests to the small Python service in `deploy/clipboard-service.py`. Set `NUXT_CLIPBOARD_SERVICE_URL` and `NUXT_CLIPBOARD_SERVICE_TOKEN` on the Nuxt server; set the same token as `CLIPBOARD_SERVICE_TOKEN` on the Python service. The service keeps only the latest text in memory and clears it on expiry or restart. The self-hosted release setup uses systemd and the existing reverse proxy.
 
+### Home screen app
+
+M4N9O can be added to a phone's home screen. The web app manifest starts the installed app at `/c` in a standalone window, and its scope includes the whole site so internal navigation stays in the app. The home screen icons use the supplied puppy artwork, with a separate maskable icon for Android.
+
+After deploying over HTTPS, open `https://m4n9o.com/c`:
+
+- **iPhone / iPad:** In Safari, tap Share, then Add to Home Screen. Keep Open as Web App enabled if that option appears.
+- **Android:** In Chrome, open the menu and choose Install app or Add to Home screen.
+
+The clipboard requires an internet connection. No service worker caches pages or clipboard responses, so reads and writes keep using the live server. The Nuxt rendering mode is unchanged; home screen installation is configured by the manifest and mobile metadata.
+
 ## Home design lab
 
 `/lab/home` embeds the standalone Three.js C2 interior design viewer. `/lab` links to it alongside the existing clipboard tools. The iframe isolates the viewer's global styles and animation lifecycle from Nuxt navigation, and allows fullscreen viewing.
@@ -78,6 +89,16 @@ CLIPBOARD_SERVICE_TOKEN=replace-with-a-long-random-secret python3 deploy/clipboa
 
 Scores persist in `.data/crossing.sqlite3` locally. The included clipboard unit uses `/var/lib/m4n9o` for persistent state. Keep the existing SQLite database and both environment files outside the release tree.
 
+## Self-hosted website
+
+The site runs on Tencent Cloud. Nginx serves HTTPS for `m4n9o.com` and directs requests to Nuxt on `127.0.0.1:3001`. The Nuxt API calls the Python service on `127.0.0.1:8765`. Browsers use the same-origin API. Both application ports stay on loopback.
+
+- `deploy/nginx-web.conf` handles the domain and redirects HTTP to HTTPS except for ACME challenges. The system Certbot timer renews the domain certificate.
+- `deploy/nginx-clipboard.conf` covers the separate IP endpoint used by earlier clients. Substitute the host's public IP for the documentation address `192.0.2.1` everywhere in this example. The IP endpoint sends only `/clipboard` directly to Python. Other HTTPS paths use Nuxt.
+- The IP certificate uses the dedicated Certbot installation in `/opt/m4n9o-certbot` and the state directory `/etc/m4n9o-letsencrypt`. The included timer checks renewal every six hours. Keep the HTTP-01 webroot at `/var/lib/m4n9o-acme` and configure the renewal hook to run `nginx -t && systemctl reload nginx`.
+
+The original hand-installed releases under `/opt/m4n9o-web/releases/` contain the contents of Nuxt's `.output` directory. Keep the original `current` link and `/opt/m4n9o-clipboard/clipboard-service.py` for administrator recovery. The Actions release tree uses the layout below. Regular releases leave Nginx, certificates and systemd unit files in place.
+
 ## GitHub Actions
 
 [CI and release](.github/workflows/ci.yml) checks pull requests targeting `main` and pushes to `main`. It installs the locked dependencies, runs lint, type and test checks, builds Nuxt and starts both services with a temporary scoreboard. The default manual action is `check`. CI needs no server credentials.
@@ -88,17 +109,10 @@ Production stays disabled until the **repository variable** `PRODUCTION_DEPLOY_E
 
 Use the existing administrator connection from a trusted computer. Verify the installed Node 24 path, web process, reverse proxy port, Python service, SQLite location and environment files before switching services. The example assumes Linux with systemd, Python 3.12+, Node 24, and HTTPS for `m4n9o.com` routed to Nuxt.
 
-1. Create a dedicated unprivileged `m4n9o-deploy` SSH account. Give it ownership of `/srv/m4n9o` and `/srv/m4n9o/releases`. Allow the web and Python service users to read and traverse these directories. Keep the account's SSH configuration outside this tree.
-2. Copy the running website's complete `.output` and the running Python script into `releases/baseline/.output` and `releases/baseline/deploy/clipboard-service.py`. Set `/srv/m4n9o/current` to a symlink to that baseline. Keep the original services available for recovery during setup.
-3. Match [the web unit](deploy/m4n9o-web.service) to the installed Node binary and existing proxy port. Supply the existing Nuxt settings in `/etc/m4n9o-web.env`, including `NITRO_HOST=127.0.0.1`, `NITRO_PORT`, `NUXT_CLIPBOARD_SERVICE_URL` and `NUXT_CLIPBOARD_SERVICE_TOKEN`. Keep the Python token in `/etc/m4n9o-clipboard.env`. Use the existing database directory as the Python unit's state directory. Apply the following systemd override to [the clipboard unit](deploy/m4n9o-clipboard.service) with `systemctl edit m4n9o-clipboard.service`.
-
-   ```ini
-   [Service]
-   ExecStart=
-   ExecStart=/usr/bin/python3 /srv/m4n9o/current/deploy/clipboard-service.py
-   ```
-
-4. Reload systemd, switch both services to the baseline, and confirm the game and scores still load. The names must be `m4n9o-web.service` and `m4n9o-clipboard.service`. Restarting the Python service clears the temporary clipboard. The SQLite scores persist.
+1. Take a consistent SQLite backup outside the releases directory. Verify its integrity and save the existing service units and active release path. Create the unprivileged `m4n9o-deploy` SSH account. Give it control of `/srv/m4n9o` and `/srv/m4n9o/releases`. The service users need read and traverse access. Keep its home and SSH authorization under administrator control.
+2. Copy the full contents of the original Web release into `/srv/m4n9o/releases/baseline/.output/`, including `server/` and `public/`. Put the corresponding Python script at `baseline/deploy/clipboard-service.py`. Set `/srv/m4n9o/current` to a symlink to this baseline. Preserve its exact name because the original build has no version marker.
+3. Check the installed Node path and proxy port against [the web unit](deploy/m4n9o-web.service). Install it together with [the clipboard unit](deploy/m4n9o-clipboard.service). Both services follow the same `current` link. Keep `/etc/m4n9o-web.env` and `/etc/m4n9o-clipboard.env` root-only. Reuse `/var/lib/m4n9o/crossing.sqlite3` for all releases, including rollbacks. The Python service owns the state directory.
+4. Reload systemd, switch both services to the baseline, and confirm the game and scores still load. The names must be `m4n9o-web.service` and `m4n9o-clipboard.service`. Restarting the Python service clears the temporary clipboard. The SQLite scores persist. Check both the current board and the Classic board at `/api/crossing/scores` and `/api/crossing/scores?season=classic`.
 5. Install [release.py](deploy/release.py) as root-owned `/usr/local/libexec/m4n9o-release` with mode `0755`. Grant the deployment account only the following sudo command via `visudo`.
 
    ```sudoers
@@ -113,3 +127,9 @@ Use the existing administrator connection from a trusted computer. Verify the in
 
 7. Restrict the GitHub **Production** environment to `main`. Add its secrets `DEPLOY_HOST`, `DEPLOY_USER` (`m4n9o-deploy`), `DEPLOY_KEY` (the dedicated private key) and `DEPLOY_KNOWN_HOSTS` (a known_hosts line verified from the trusted server connection). For a custom SSH port, set `DEPLOY_PORT` and use `[host]:port` in known_hosts. The administrator key stays on the trusted computer.
 8. Run `check` on `main`. After it passes and the baseline is serving traffic, enable the repository variable and run `deploy`. The server checks the public build marker, game and scores API. A failed health check restores the old symlink, restarts both services and reports a failed workflow. Inspect the Actions log for the active release. Keep the targets of both `current` and `previous` when pruning older release directories.
+
+### After a release
+
+Check the full commit ID in `/m4n9o-release.txt`, the home page, the game, the home screen manifest and icons, and both leaderboard GET endpoints. Use an isolated database for write tests. The release archive contains only the Nuxt output and the Python script. Changes to the SSH entry point, systemd units or proxy require separate administrator installation.
+
+For rollback, verify the `previous` target and run `rollback` on the latest `main`. A successful rollback swaps the two release links and restarts both services. Leave the shared database in place. Restarting Python clears temporary clipboard text. Keep the hand-installed recovery files and the baseline available if an Actions rollback cannot run.
