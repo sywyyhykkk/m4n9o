@@ -38,14 +38,19 @@ jobs:
         run: |
           python3 -m py_compile deploy/clipboard-service.py deploy/release.py
           python3 deploy/test_release.py
+          python3 deploy/test_scores.py
           pnpm lint
           pnpm typecheck
           node --test scripts/*.test.mjs
       - name: Build and smoke-test both services
         run: |
           echo "$GITHUB_SHA" > public/m4n9o-release.txt
-          pnpm build
+          # Resolve the public branch over Git without using the runner's anonymous API quota.
+          revision=$(git ls-remote --exit-code https://github.com/sywyyhykkk/uigly.git refs/heads/main | cut -f1)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          UIGLY_REVISION="$revision" pnpm build
           bash deploy/smoke.sh
+          echo "M4N9O $GITHUB_SHA · UIgly $(cat public/uigly-release.txt)" >> "$GITHUB_STEP_SUMMARY"
           tar -czf release.tar.gz .output deploy/clipboard-service.py
       - name: Save verified release
         if: >-

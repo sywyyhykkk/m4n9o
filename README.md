@@ -15,7 +15,9 @@ The terminal version is controlled by `NUXT_PUBLIC_APP_VERSION` in `.env`.
 
 ## UIgly gallery
 
-`/project/uigly` displays templates from the separate [UIgly repository](https://github.com/sywyyhykkk/uigly). Before development or a production build, `scripts/sync-uigly.mjs` reads the approved catalog and standalone HTML files from `uigly/main` into an ignored local server route. The sync accepts inline CSS and optional classic inline JavaScript, checks script syntax, and rejects external scripts and inline event attributes. The gallery previews each file with `sandbox="allow-scripts"`, without same-origin access or form submission permissions, and shows its source. Interactive demos must use local button handlers rather than native form submission.
+`/project/uigly` displays templates from the separate [UIgly repository](https://github.com/sywyyhykkk/uigly). Each sync resolves the current UIgly `main` commit once. The catalog, HTML and source links all use that SHA. A new build can pick up new templates even if M4N9O has not changed. Check `/uigly-release.txt` alongside `/m4n9o-release.txt` or see the Actions summary for the exact pair. Review changes in UIgly before merging, especially scripts and navigation.
+
+The sync accepts up to 200 templates in batches of five. It limits the catalog and each HTML file to 256 KiB, each template to 32 scripts totaling 64 KiB, all downloads to 5 MiB and the generated route to 6 MiB. Previews run in a sandbox without same-origin or form permissions. The preview policy allows inline styles and the template’s hashed inline scripts. It blocks network fetches and external resources. Keep demos self-contained and use sample data.
 
 To verify unpublished UIgly changes in the actual gallery, point the sync at a local checkout (the default remains `uigly/main`):
 
@@ -24,11 +26,11 @@ UIGLY_SOURCE_DIR=/absolute/path/to/uigly pnpm dev
 UIGLY_SOURCE_DIR=/absolute/path/to/uigly pnpm build
 ```
 
-The UIgly repository has a separate Vercel hook. To refresh the self-hosted gallery after a UIgly change, run the M4N9O deployment from `main` once production is enabled.
+Local previews write `local` to the UIgly marker. Release checks require a full SHA. The UIgly repository has a separate Vercel hook. To refresh the self-hosted gallery after a UIgly change, run the M4N9O deployment from `main` once production is enabled.
 
 ## Clipboard lab
 
-`/c` saves text to one shared clipboard, `/c/<url-encoded text>` saves the path text when opened in a browser, and `/p` reads it and attempts to copy it. The text expires 10 minutes after each save. Browser clipboard restrictions may require pressing the visible Copy button.
+`/c` saves text to one shared clipboard, `/c/<url-encoded text>` saves the path text when opened in a browser, and `/p` displays the latest public text. Check the text before pressing **Copy text**. If the browser blocks the copy, copy the selected text manually. The text expires 10 minutes after each save.
 
 The Nuxt API forwards requests to the small Python service in `deploy/clipboard-service.py`. Set `NUXT_CLIPBOARD_SERVICE_URL` and `NUXT_CLIPBOARD_SERVICE_TOKEN` on the Nuxt server; set the same token as `CLIPBOARD_SERVICE_TOKEN` on the Python service. The service keeps only the latest text in memory and clears it on expiry or restart. The self-hosted release setup uses systemd and the existing reverse proxy.
 
@@ -80,6 +82,10 @@ Open the game from Projects or at `/project/sunset-crossing`. The pixel-art game
 A hop lasts 160 ms. A fresh press in the last 60 ms queues one more hop. The latest direction wins. Holding a key never chains hops. Longer roads and tighter traffic appear as the player advances, with occasional wider rest stops. Red arrows warn of oncoming express traffic.
 
 The server issues a signed map seed and run ID at the start of each ranked game. It replays the input timestamps using the same 10 ms simulation as the browser and computes the score on collision. Ranked tickets expire after two hours. If the start request fails, the player can still practice offline. The current board uses `scores_v2` and the Classic tab reads the original `scores` table. Deploy the Python service and Nuxt together for this version.
+
+Only positive scores add new names. The current board accepts up to 100,000 names. Existing players can still improve their scores at capacity. Startup adds ranking and expiration indexes without dropping either board. Each minute the service clears up to 500 receipts that expired over a minute ago. It limits receipts to 50,000 and keeps accepted runs available for retries until expiry.
+
+The start and submit endpoints each allow 30 requests per client and 300 total per minute in one Nuxt process. A 429 response includes `Retry-After`. Keep Nuxt on loopback behind a proxy that overwrites `X-Forwarded-For` with the client IP. The shared Python service handles at most 32 concurrent requests.
 
 The game uses the same service URL and token as the clipboard. For local play with a shared board, copy `.env.example` to `.env`, set a matching token, and run the service alongside Nuxt:
 

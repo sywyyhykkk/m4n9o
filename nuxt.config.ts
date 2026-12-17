@@ -5,6 +5,14 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   css: ['~/assets/css/main.css'],
   devtools: { enabled: false },
+  routeRules: {
+    '/p': {
+      headers: {
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'Permissions-Policy': 'clipboard-write=(self)',
+      },
+    },
+  },
   modules: ['@nuxt/eslint'],
   runtimeConfig: {
     clipboardServiceUrl: '',

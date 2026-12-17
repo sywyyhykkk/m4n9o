@@ -25,6 +25,14 @@ curl --fail --silent --retry 8 --retry-connrefused --retry-delay 1 \
   "$base/project/sunset-crossing" -o "$work/game.html"
 kill -0 "$api_pid" "$web_pid"
 curl -fsS "$base/m4n9o-release.txt" | grep -Fxq "$GITHUB_SHA"
+curl -fsS "$base/uigly-release.txt" -o "$work/uigly-release.txt"
+cmp "$work/uigly-release.txt" public/uigly-release.txt
+grep -Eq '^[0-9a-f]{40}$' "$work/uigly-release.txt"
+curl -fsS "$base/api/uigly" | python3 -c '
+import json, sys
+templates = json.load(sys.stdin)
+assert templates and all("/blob/" + sys.argv[1] + "/" in t["sourceUrl"] for t in templates)
+' "$(cat "$work/uigly-release.txt")"
 grep -q 'Sunset Crossing' "$work/game.html"
 grep -q '/manifest.webmanifest' "$work/game.html"
 curl -fsS "$base/manifest.webmanifest" -o "$work/manifest.json"

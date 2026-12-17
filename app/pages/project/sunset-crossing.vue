@@ -13,7 +13,7 @@ const score = ref(0)
 const entries = ref<CrossingScore[]>([])
 const classic = ref(false)
 const boardStatus = ref<'loading' | 'ready' | 'error'>('loading')
-const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error' | 'invalid'>('idle')
+const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error' | 'invalid' | 'full'>('idle')
 const practice = ref(false)
 const record = ref(false)
 const milestone = ref(0)
@@ -75,7 +75,8 @@ async function save() {
   }
   catch (error) {
     const status = (error as { statusCode?: number }).statusCode
-    saveStatus.value = status === 400 || status === 409 ? 'invalid' : 'error'
+    if (status === 507) saveStatus.value = 'full'
+    else saveStatus.value = status === 400 || status === 409 ? 'invalid' : 'error'
   }
 }
 
@@ -253,6 +254,8 @@ onBeforeUnmount(() => {
               <span v-if="practice">Practice run. Scores are offline.</span>
               <span v-else-if="saveStatus === 'invalid'">This run couldn’t be verified.</span>
               <span v-else-if="saveStatus === 'saving'">Saving score…</span>
+              <span v-else-if="saveStatus === 'full'">The board is full. New players can still practice.</span>
+              <span v-else-if="saveStatus === 'saved' && !score">Cross at least one lane to save a score.</span>
               <span v-else-if="saveStatus === 'saved'">Current score saved for {{ player }}.</span>
               <template v-else-if="saveStatus === 'error'">Score couldn’t be saved. <button type="button" @click="save">Retry save</button></template>
             </div>

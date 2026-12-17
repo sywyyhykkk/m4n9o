@@ -5,7 +5,7 @@ interface ClipboardValue {
 }
 
 const text = ref<string | null>(null)
-const status = ref<'loading' | 'empty' | 'copied' | 'manual' | 'error'>('loading')
+const status = ref<'loading' | 'empty' | 'ready' | 'copied' | 'manual' | 'error'>('loading')
 
 useSeoMeta({
   title: 'Copy text — M4N9O Lab',
@@ -34,8 +34,7 @@ async function load() {
   try {
     const value = await $fetch<ClipboardValue>('/api/clipboard')
     text.value = value.text
-    status.value = value.text === null ? 'empty' : 'manual'
-    if (value.text !== null) await copy()
+    status.value = value.text === null ? 'empty' : 'ready'
   }
   catch {
     status.value = 'error'
@@ -56,7 +55,7 @@ onMounted(() => { void load() })
       <section class="clipboard-content" aria-labelledby="clipboard-title">
         <p class="clipboard-eyebrow">LAB / 001</p>
         <h1 id="clipboard-title">Copy text<span class="cursor">_</span></h1>
-        <p class="clipboard-description">Text sent from <code>m4n9o.com/c</code> appears here and is copied to your clipboard when the browser allows it.</p>
+        <p class="clipboard-description">Anyone can send text from <code>m4n9o.com/c</code>. Check the text before you copy it.</p>
 
         <p v-if="status === 'loading'" class="state-message" role="status">Loading...</p>
         <p v-else-if="status === 'empty'" class="state-message" role="status">The clipboard is empty. Send text from your other device first.</p>
@@ -66,7 +65,7 @@ onMounted(() => { void load() })
           <label for="received-text">Received text</label>
           <textarea id="received-text" :value="text" readonly aria-label="Received text" />
           <p v-if="status === 'copied'" class="success" role="status">Copied to your clipboard.</p>
-          <p v-else class="state-message" role="status">Automatic copying was blocked by your browser. Use the button below or select the text.</p>
+          <p v-else-if="status === 'manual'" class="state-message" role="status">Your browser blocked copying. Copy the selected text manually.</p>
           <button type="button" @click="copy">Copy text</button>
         </div>
 
