@@ -2,6 +2,21 @@ import type { CrossingRun, CrossingResult, CrossingScore } from '#shared/crossin
 import { playerName } from '#shared/crossing'
 import { replay, tickMs } from '#shared/crossing-game'
 import type { H3Event } from 'h3'
+import { crossingQuota } from './crossing-quota'
+
+const quotas = { start: crossingQuota(), submit: crossingQuota() }
+
+export function limitCrossing(event: H3Event, action: keyof typeof quotas) {
+  const peer = event.node.req.socket.remoteAddress ?? 'unknown'
+  // Both site proxies overwrite this header with a single client address.
+  const local = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'
+  const client = getRequestIP(event, { xForwardedFor: local }) ?? peer
+  const retry = quotas[action](client)
+  if (retry) {
+    setHeader(event, 'Retry-After', retry)
+    throw createError({ statusCode: 429, statusMessage: 'Too many runs' })
+  }
+}
 
 const lifetime = 2 * 60 * 60 * 1000
 
@@ -54,7 +69,10 @@ export async function submitCrossing(event: H3Event, entry: Awaited<ReturnType<t
     return await $fetch<CrossingResult>(url, { headers, method: 'POST', body: entry, timeout: 5000 })
   }
   catch (error) {
-    if ((error as { statusCode?: number }).statusCode === 409)
+    const statusCode = (error as { statusCode?: number }).statusCode
+    if (statusCode === 507)
+      throw createError({ statusCode, statusMessage: 'Leaderboard full' })
+    if (statusCode === 409)
       throw createError({ statusCode: 409, statusMessage: 'Run already submitted' })
     throw createError({ statusCode: 503, statusMessage: 'Leaderboard unavailable' })
   }

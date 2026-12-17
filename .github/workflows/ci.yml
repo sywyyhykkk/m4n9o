@@ -38,6 +38,7 @@ jobs:
         run: |
           python3 -m py_compile deploy/clipboard-service.py deploy/release.py
           python3 deploy/test_release.py
+          python3 deploy/test_scores.py
           pnpm lint
           pnpm typecheck
           node --test scripts/*.test.mjs
@@ -46,6 +47,7 @@ jobs:
           echo "$GITHUB_SHA" > public/m4n9o-release.txt
           pnpm build
           bash deploy/smoke.sh
+          echo "M4N9O $GITHUB_SHA · UIgly $(cat public/uigly-release.txt)" >> "$GITHUB_STEP_SUMMARY"
           tar -czf release.tar.gz .output deploy/clipboard-service.py
       - name: Save verified release
         if: >-

@@ -80,3 +80,13 @@ test('difficulty ramps up, vehicles have gaps and each median has a path through
   assert.deepEqual(kinds, new Set(['car', 'truck', 'bus', 'racer']))
   assert.deepEqual(widths, new Set([1, 2, 3, 4, 5, 6]))
 })
+
+test('crossing quotas bound each client and the entire minute, then reset', async () => {
+  const { crossingQuota } = await import('../server/utils/crossing-quota.ts')
+  const quota = crossingQuota()
+  for (let i = 0; i < 30; i++) assert.equal(quota('client', 0), 0)
+  assert.equal(quota('client', 1100), 59)
+  for (let i = 0; i < 270; i++) assert.equal(quota(String(i), 1200), 0)
+  assert.equal(quota('new client', 59999), 1)
+  assert.equal(quota('client', 60000), 0)
+})

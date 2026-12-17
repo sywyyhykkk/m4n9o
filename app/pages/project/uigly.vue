@@ -5,8 +5,15 @@ interface UiglyTemplate {
   category: string
   description: string
   html: string
+  scriptSources: string
   sourceUrl: string
   previewHeight?: number
+}
+
+// Apply the policy before any template markup. Keep the source view unchanged.
+function preview(template: UiglyTemplate) {
+  const policy = `default-src 'none'; script-src ${template.scriptSources}; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'`
+  return template.html.replace(/^\s*<!doctype html>/i, `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">`)
 }
 
 useSeoMeta({
@@ -50,7 +57,7 @@ const { data: templates, error } = await useFetch<UiglyTemplate[]>('/api/uigly')
         <div class="uigly-preview">
           <div class="uigly-preview__bar">LIVE PREVIEW · HTML + CSS + JS</div>
           <div class="uigly-preview__viewport" :style="template.previewHeight ? { '--preview-height': `${template.previewHeight}px` } : undefined">
-            <iframe :title="`${template.title} preview`" :srcdoc="template.html" sandbox="allow-scripts" loading="lazy" />
+            <iframe :title="`${template.title} preview`" :srcdoc="preview(template)" referrerpolicy="no-referrer" sandbox="allow-scripts" loading="lazy" />
           </div>
         </div>
 

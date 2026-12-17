@@ -48,34 +48,114 @@ def current_value():
         return {"text": text, "expiresAt": expiry}
 
 
+MAX_NAMES = 100_000
+MAX_RECEIPTS = 50_000
+CLEANUP_BATCH = 500
+DATABASE = Path(os.environ.get("STATE_DIRECTORY", ".data")) / "crossing.sqlite3"
+
+
+class BoardFull(Exception):
+    pass
+
+
+def initialize_scores():
+    DATABASE.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DATABASE)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        for table in ("scores", "scores_v2"):
+            db.execute(f"CREATE TABLE IF NOT EXISTS {table} (name TEXT PRIMARY KEY, score INTEGER NOT NULL)")
+            db.execute(f"CREATE INDEX IF NOT EXISTS {table}_rank ON {table}(score DESC, name)")
+        db.execute("CREATE TABLE IF NOT EXISTS crossing_runs "
+                   "(id TEXT PRIMARY KEY, score INTEGER, record INTEGER, expires INTEGER)")
+        db.execute("CREATE INDEX IF NOT EXISTS crossing_expiry ON crossing_runs(expires)")
+        # Recount once on startup so reverting to an older service remains safe.
+        db.execute("CREATE TABLE IF NOT EXISTS crossing_totals "
+                   "(id INTEGER PRIMARY KEY, names INTEGER, receipts INTEGER)")
+        db.execute("INSERT OR REPLACE INTO crossing_totals VALUES "
+                   "(1, (SELECT count(*) FROM scores_v2), (SELECT count(*) FROM crossing_runs))")
+
+
+def clean_receipts():
+    cutoff = int(time.time() * 1000) - 60000
+    with closing(sqlite3.connect(DATABASE)) as db, db:
+        removed = db.execute(
+            "DELETE FROM crossing_runs WHERE rowid IN "
+            "(SELECT rowid FROM crossing_runs WHERE expires < ? ORDER BY expires LIMIT ?)",
+            (cutoff, CLEANUP_BATCH),
+        ).rowcount
+        db.execute("UPDATE crossing_totals SET receipts = receipts - ? WHERE id = 1", (removed,))
+
+
+def maintain_scores():
+    while True:
+        try:
+            clean_receipts()
+        except sqlite3.Error as error:
+            print(f"Scoreboard cleanup failed: {error}", flush=True)
+        time.sleep(60)
+
+
+def save_score(db, entry):
+    name, score, run_id, expires = entry
+    lookup = "SELECT score, record FROM crossing_runs WHERE id = ?"
+    receipt = db.execute(lookup, (run_id,)).fetchone()
+    if not receipt:
+        db.execute("BEGIN IMMEDIATE")
+        # Another request may have saved the same run while we waited.
+        receipt = db.execute(lookup, (run_id,)).fetchone()
+    if receipt:
+        return bool(receipt[1]) if receipt[0] == score else None
+
+    names, receipts = db.execute("SELECT names, receipts FROM crossing_totals WHERE id = 1").fetchone()
+    if receipts >= MAX_RECEIPTS:
+        raise sqlite3.OperationalError("Receipt capacity reached")
+    best = db.execute("SELECT score FROM scores_v2 WHERE name = ?", (name,)).fetchone()
+    new_player = score > 0 and best is None
+    if new_player and names >= MAX_NAMES:
+        raise BoardFull()
+    record = score > 0 and (best is None or score > best[0])
+    if record:
+        db.execute("INSERT INTO scores_v2 VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
+                   "score = excluded.score", (name, score))
+    db.execute("INSERT INTO crossing_runs VALUES (?, ?, ?, ?)", (run_id, score, record, expires))
+    db.execute("UPDATE crossing_totals SET names = names + ?, receipts = receipts + 1 WHERE id = 1",
+               (new_player,))
+    return record
+
+
 def crossing_scores(legacy, entry=None):
-    directory = Path(os.environ.get("STATE_DIRECTORY", ".data"))
-    directory.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(directory / "crossing.sqlite3")) as db, db:
-        table = "scores" if legacy else "scores_v2"
-        db.execute(f"CREATE TABLE IF NOT EXISTS {table} (name TEXT PRIMARY KEY, score INTEGER NOT NULL)")
+    with closing(sqlite3.connect(DATABASE)) as db:
         if entry is not None:
-            name, score, run_id, expires = entry
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS crossing_runs "
-                       "(id TEXT PRIMARY KEY, score INTEGER, record INTEGER, expires INTEGER)")
-            db.execute("DELETE FROM crossing_runs WHERE expires < ?", (int(time.time() * 1000) - 60000,))
-            receipt = db.execute("SELECT score, record FROM crossing_runs WHERE id = ?", (run_id,)).fetchone()
-            if receipt:
-                if receipt[0] != score:
-                    return None
-                record = bool(receipt[1])
-            else:
-                changed = db.execute(
-                    "INSERT INTO scores_v2 VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
-                    "score = excluded.score WHERE excluded.score > scores_v2.score", (name, score)
-                )
-                record = changed.rowcount == 1 and score > 0
-                db.execute("INSERT INTO crossing_runs VALUES (?, ?, ?, ?)", (run_id, score, record, expires))
+            with db:
+                record = save_score(db, entry)
+            if record is None:
+                return None
+        table = "scores" if legacy else "scores_v2"
         entries = [{"name": name, "score": score} for name, score in db.execute(
             f"SELECT name, score FROM {table} ORDER BY score DESC, name LIMIT 10"
         )]
         return entries if entry is None else {"entries": entries, "record": record}
+
+
+class SiteServer(ThreadingHTTPServer):
+    slots = threading.BoundedSemaphore(32)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(5)
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 class ClipboardHandler(BaseHTTPRequestHandler):
@@ -137,6 +217,8 @@ class ClipboardHandler(BaseHTTPRequestHandler):
                 self.respond(409, {"error": "Run already submitted"})
             else:
                 self.respond(200, result)
+        except BoardFull:
+            self.respond(507, {"error": "Leaderboard full"})
         except (OSError, sqlite3.Error):
             self.respond(503, {"error": "Scoreboard unavailable"})
 
@@ -180,4 +262,6 @@ class ClipboardHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", PORT), ClipboardHandler).serve_forever()
+    initialize_scores()
+    threading.Thread(target=maintain_scores, daemon=True).start()
+    SiteServer(("127.0.0.1", PORT), ClipboardHandler).serve_forever()

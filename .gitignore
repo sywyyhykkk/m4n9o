@@ -6,6 +6,7 @@
 .cache
 dist
 /server/api/uigly.get.ts
+/public/uigly-release.txt
 
 # Node dependencies
 node_modules
