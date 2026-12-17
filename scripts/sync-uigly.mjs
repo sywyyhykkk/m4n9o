@@ -30,6 +30,10 @@ async function boundedText(stream, path, limit) {
 
 async function resolveRevision() {
   if (localSource) return 'local'
+  if (process.env.UIGLY_REVISION !== undefined) {
+    if (!/^[a-f0-9]{40}$/.test(process.env.UIGLY_REVISION)) throw new Error('Invalid UIgly commit')
+    return process.env.UIGLY_REVISION
+  }
   const stream = await download(`https://api.github.com/repos/${repo}/commits/main`, {
     Accept: 'application/vnd.github.sha',
   })

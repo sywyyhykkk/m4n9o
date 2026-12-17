@@ -82,6 +82,10 @@ test('resolves main once and bounds downloads across the pinned catalog', async 
     let resolved = false
     let active = 0
     globalThis.fetch = async url => {
+      if (process.env.UIGLY_REVISION) {
+        assert.ok(!url.endsWith('/commits/main'))
+        resolved = true
+      }
       if (url.endsWith('/commits/main')) {
         assert.equal(resolved, false)
         resolved = true
@@ -97,10 +101,12 @@ test('resolves main once and bounds downloads across the pinned catalog', async 
       return new Response('<!doctype html><style></style>' + ' '.repeat(Number(process.argv[2])))
     }
   `)
-  const run = bytes => exec(process.execPath, ['--import', mock, script, String(bytes)], {
-    env: { ...process.env, UIGLY_SOURCE_DIR: '' },
+  const run = (bytes, revision) => exec(process.execPath, ['--import', mock, script, String(bytes)], {
+    env: { ...process.env, UIGLY_SOURCE_DIR: '', UIGLY_REVISION: revision },
   })
   await run(1)
+  await run(1, 'a'.repeat(40))
+  await assert.rejects(run(1, 'main'), /Invalid UIgly commit/)
   assert.equal((await readFile(join(root, 'public/uigly-release.txt'), 'utf8')).trim(), 'a'.repeat(40))
   await assert.rejects(run(250000), /size limit exceeded/)
 })
