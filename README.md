@@ -9,6 +9,7 @@ Use Node.js 24 LTS and pnpm.
 ```bash
 pnpm install
 cp .env.example .env
+python3 deploy/prepare-ridt.py
 ```
 
 The terminal version is controlled by `NUXT_PUBLIC_APP_VERSION` in `.env`.
@@ -27,6 +28,22 @@ UIGLY_SOURCE_DIR=/absolute/path/to/uigly pnpm build
 ```
 
 Local previews write `local` to the UIgly marker. Release checks require a full SHA. The UIgly repository has a separate Vercel hook. To refresh the self-hosted gallery after a UIgly change, run the M4N9O deployment from `main` once production is enabled.
+
+## RIDT
+
+[RIDT](https://github.com/preenet/RIDT) was my undergraduate project in 2019. The new dashboard at `/project/ridt` uses Vue, Nuxt and the existing Python service. It keeps the original seven heatmap hotels and English sentiment scoring. TextBlob polarity cutoffs of −0.7, 0, 0.4 and 0.7 give scores of 1 through 5. Scores below 3 count as negative and scores above 3 count as positive. A word’s frequency includes every occurrence after common English stop words are removed.
+
+The original MongoDB data was unavailable. On first startup, Python inserts fictional reviews for the preceding 365 days into `$STATE_DIRECTORY/ridt.sqlite3` (locally `.data/ridt.sqlite3`). The seed and migration record share a transaction. Restarts keep the existing rows. Keep this database outside the release directory alongside the scoreboard. A rollback leaves it in place.
+
+Visitors can browse simulated reviews and try the scoring tool. The server scores previews without saving them. A reload clears the preview. Registration requires approval for a seven-day trial. Active members and the administrator share saved reviews. The page refreshes member data every 30 seconds while visible. Signing in replaces the account’s previous session. The service accepts up to 1,000 accounts plus the administrator, 5,000 member reviews and 200 characters per review. It keeps the last 10,000 audit events and shows the most recent 200 to the administrator.
+
+Run `python3 deploy/prepare-ridt.py` before starting the shared Python service or running its tests. This extracts the English sentiment engine and license from a SHA-256 pinned TextBlob wheel. Then use the service command under Sunset Crossing, with matching settings in `.env`. Run `python3 deploy/test_ridt.py` to test with temporary storage.
+
+To provision the first administrator, generate a verifier from a unique password and set `RIDT_ADMIN_HASH` for the Python process. For the first production deployment only, set the same variable as a GitHub Production environment secret. Actions appends the verifier after downloading the verified artifact. The service creates `admin` only if absent. Remove the secret after verifying sign-in. Change the password under Profile.
+
+```sh
+(cd deploy && python3 -c 'import getpass, ridt; print(ridt.password_hash(getpass.getpass()))')
+```
 
 ## Clipboard lab
 
@@ -136,6 +153,6 @@ Use the existing administrator connection from a trusted computer. Verify the in
 
 ### After a release
 
-Check the full commit ID in `/m4n9o-release.txt`, the home page, the game, the home screen manifest and icons, and both leaderboard GET endpoints. Use an isolated database for write tests. The release archive contains only the Nuxt output and the Python script. Changes to the SSH entry point, systemd units or proxy require separate administrator installation.
+Check the full commit ID in `/m4n9o-release.txt`, the home page, the game, the home screen manifest and icons, and both leaderboard GET endpoints. Use an isolated database for write tests. The release archive contains the Nuxt output, the Python service, the RIDT module and its sentiment engine. Changes to the SSH entry point, systemd units or proxy require separate administrator installation.
 
 For rollback, verify the `previous` target and run `rollback` on the latest `main`. A successful rollback swaps the two release links and restarts both services. Leave the shared database in place. Restarting Python clears temporary clipboard text. Keep the hand-installed recovery files and the baseline available if an Actions rollback cannot run.

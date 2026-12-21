@@ -54,3 +54,16 @@ curl -fsS "$base/api/crossing/scores?season=classic" | python3 -c 'import json,s
 curl -fsS "$base/api/crossing/scores" | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 curl -fsS "$base/api/crossing/start" -H 'Content-Type: application/json' -d '{"name":"CI"}' |
   python3 -c 'import json,sys; assert json.load(sys.stdin)["signature"]'
+curl -fsS "$base/project/ridt" -o "$work/ridt.html"
+grep -q 'Hotel reviews' "$work/ridt.html"
+ridt() {
+  curl -fsS "$base/api/ridt" -H "Origin: $base" -H 'X-RIDT: 1' -H 'Content-Type: application/json' -d "$1"
+}
+ridt '{"action":"view"}' | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+assert len(data["hotels"]) == 7 and len(data["reviews"]) > 300
+assert all(r["sample"] for r in data["reviews"]) and not data["member"]
+'
+ridt '{"action":"review","preview":true,"hotel":"Hotel Flora","content":"Excellent!"}' |
+  python3 -c 'import json,sys; assert json.load(sys.stdin)["preview"]["rating"] == 50'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared clipboard and Sunset Crossing scoreboard for the M4N9O site."""
+"""Shared clipboard, RIDT and Sunset Crossing scoreboard for the M4N9O site."""
 
 import hmac
 import json
@@ -12,6 +12,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import ridt
 
 
 TOKEN = os.environ["CLIPBOARD_SERVICE_TOKEN"]
@@ -222,8 +224,32 @@ class ClipboardHandler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             self.respond(503, {"error": "Scoreboard unavailable"})
 
+    def handle_ridt(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16384:
+                raise ValueError()
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError()
+            result = ridt.handle(body, self.headers.get("X-Ridt-Session", ""))
+            self.respond(200, result)
+        except ridt.Problem as error:
+            self.respond(error.status, {"error": str(error)})
+        except (ValueError, TypeError, RecursionError):
+            self.respond(400, {"error": "Invalid request."})
+        except sqlite3.IntegrityError:
+            self.respond(409, {"error": "Username unavailable."})
+        except (OSError, sqlite3.Error):
+            self.respond(503, {"error": "RIDT storage is unavailable."})
+
     def do_POST(self):
         global text, expires_at, generation, clear_timer
+
+        if self.path == "/ridt":
+            if self.authorized():
+                self.handle_ridt()
+            return
 
         if self.path == "/crossing/v2":
             if self.authorized():
@@ -263,5 +289,6 @@ class ClipboardHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     initialize_scores()
+    ridt.initialize()
     threading.Thread(target=maintain_scores, daemon=True).start()
     SiteServer(("127.0.0.1", PORT), ClipboardHandler).serve_forever()
