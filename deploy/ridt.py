@@ -14,9 +14,13 @@ from pathlib import Path
 from textblob.en import polarity
 
 DATABASE = Path(os.environ.get("STATE_DIRECTORY", ".data")) / "ridt.sqlite3"
-HOTELS = (
+HEATMAP_HOTELS = (
     "Hotel Flora", "Villa Tuscolana Park Hotel", "Hotel Castel Gandolfo",
     "Villa Mercede", "Excel Hotel Roma Ciampino", "Tenuta Cusmano", "Park Hotel Villa Grazioli",
+)
+HOTELS = HEATMAP_HOTELS + (
+    "Agriturismo Le Grotte", "Locanda Specchio di Diana Albergo Diffuso", "Hotel Nespolo D'Oro",
+    "Il Giardino di Diana Bed and Breakfast", "B&B Vistalago", "Hotel Colonna",
 )
 DAY = 86400
 
@@ -64,7 +68,7 @@ def examples(today):
         when = today - timedelta(days=day)
         volume = (12, 18, 27, 24, 36, 43, 37, 58, 48, 35, 21, 29)[when.month - 1]
         for _ in range(volume // 30 + int(rng.random() < volume % 30 / 30)):
-            hotel = rng.choices(HOTELS, weights=(24, 19, 16, 15, 11, 9, 6))[0]
+            hotel = rng.choices(HEATMAP_HOTELS, weights=(24, 19, 16, 15, 11, 9, 6))[0]
             while True:
                 content = " ".join((rng.choice(details), rng.choice(openings), rng.choice(endings)))
                 if content not in seen:
@@ -72,6 +76,81 @@ def examples(today):
                     break
             reviews.append(dict(date=when.isoformat(), hotel=hotel, content=content, rating=rating(content)))
     return reviews
+
+
+def gallery_examples(today):
+    """Additional fictional stays for the gallery and the 17 annual chart columns."""
+    rng = random.Random(20261221)
+    arrival = (
+        "We stopped here on our way back from Rome.", "I spent a weekend here with my sister.",
+        "We arrived just before midnight.", "My partner and I stayed for three nights.",
+        "We booked at the last minute.", "Our family needed a room near the airport.",
+        "I was here for a conference.", "We came down from Florence by train.",
+        "We spent our anniversary here.", "This was our second visit to the area.",
+        "I stayed here on a walking holiday.", "We checked in on a rainy Friday afternoon.",
+        "We had a few days between flights.", "We drove up from the coast for one night.",
+        "We picked this place for a cycling trip.", "I travelled alone and booked a single room.",
+    )
+    room = (
+        "The room was comfortable and the shutters kept the early sun out.",
+        "Our balcony was small but the view was fantastic.",
+        "The bathroom was spotless and the shower had great water pressure.",
+        "The bed was excellent. I slept through the night.",
+        "I loved the old furniture and the high ceilings.",
+        "We could hear every conversation in the hallway.",
+        "The air conditioning was noisy and the room was too hot.",
+        "The view over the rooftops was beautiful, especially at sunrise.",
+        "The room was clean but there was nowhere to put a suitcase.",
+        "The mattress was terrible and the pillows were flat.",
+        "The room faced the courtyard so it was surprisingly quiet.",
+        "A broken blind let in light from the car park all night.",
+        "The room was ready early and the extra blankets were a nice touch.",
+        "There was a lovely reading chair by the window.",
+        "The bathroom was tiny and smelled awful.",
+        "The Wi-Fi worked well even on the top floor.",
+    )
+    service = (
+        "Breakfast was excellent, with fresh fruit and warm bread.",
+        "The staff were friendly and marked a good walking route on our map.",
+        "The receptionist recommended a wonderful little restaurant around the corner.",
+        "The staff packed us a delicious breakfast for the early train.",
+        "The coffee was disappointing and the eggs were cold.",
+        "The staff were fantastic when we needed help with a missed connection.",
+        "We waited nearly an hour for our keys and nobody told us why.",
+        "Service at dinner was slow, but the pasta was great.",
+        "It was an easy walk to the bus stop.", "We had trouble finding parking after dinner.",
+        "The best part of the stay was having coffee outside each morning.",
+        "The walk uphill with luggage was harder than we expected.",
+        "The front desk kept our bags after checkout.", "Terrible service at reception.",
+        "The homemade cakes at breakfast were perfect.", "I would happily come back.",
+        "The restaurant was closed during our stay.", "The garden was a great place to read.",
+        "We missed breakfast because the opening hours had changed.",
+        "A very good base for exploring the towns around the lake.",
+    )
+    tips = (
+        "If you have an early flight, ask the front desk to reserve a taxi the night before.",
+        "Leave some time for a walk down to the lake before heading back to the city.",
+        "There is a bakery across the square that opens before the first bus leaves.",
+        "Bring comfortable shoes as the streets around the hotel are steep and uneven.",
+        "Next time I would book directly and ask for a room away from the stairs.",
+    )
+    # Draw combinations without replacement. Cover every year for the original heatmap.
+    combinations = rng.sample([(a, b, c) for a in arrival for b in room for c in service], 1000)
+    first = today.replace(year=today.year - 16, month=1, day=1)
+    for i, parts in enumerate(combinations):
+        if i < 17 * len(HEATMAP_HOTELS):
+            hotel = HEATMAP_HOTELS[i % len(HEATMAP_HOTELS)]
+            year = first.year + i // len(HEATMAP_HOTELS)
+            start = first.replace(year=year)
+            end = min(today + timedelta(days=1), first.replace(year=year + 1))
+            when = start + timedelta(days=rng.randrange((end - start).days))
+        else:
+            hotel = rng.choices(HOTELS, weights=(9, 8, 11, 13, 12, 15, 17, 3, 4, 5, 6, 7, 8))[0]
+            when = first + timedelta(days=rng.randrange((today - first).days + 1))
+        content = " ".join(parts)
+        if rng.random() < .35:
+            content += " " + rng.choice(tips)
+        yield dict(date=when.isoformat(), hotel=hotel, content=content, rating=rating(content))
 
 
 def password_hash(password, salt=None):
@@ -115,6 +194,10 @@ def initialize():
             db.executemany("INSERT INTO reviews(hotel,date,rating,content,sample) "
                            "VALUES (:hotel,:date,:rating,:content,1)",
                            examples(datetime.now(timezone.utc).date()))
+        if db.execute("INSERT OR IGNORE INTO migrations VALUES (2)").rowcount:
+            db.executemany("INSERT INTO reviews(hotel,date,rating,content,sample) "
+                           "VALUES (:hotel,:date,:rating,:content,1)",
+                           gallery_examples(datetime.now(timezone.utc).date()))
         seed = Path(__file__).with_name("ridt-admin.hash")
         initial = os.getenv("RIDT_ADMIN_HASH") or (seed.read_text().strip() if seed.exists() else "")
         if initial:
@@ -143,7 +226,7 @@ def view(db, user, now):
         result["accounts"] = [dict(r) for r in db.execute(
             "SELECT id,name,status,expires FROM accounts WHERE status!='admin' ORDER BY id DESC")]
         result["logs"] = [dict(r) for r in db.execute(
-            "SELECT time,actor,event FROM audit ORDER BY id DESC LIMIT 200")]
+            "SELECT id,time,actor,event FROM audit ORDER BY id DESC LIMIT 200")]
     return result
 
 
