@@ -25,7 +25,7 @@ class TestRIDT(unittest.TestCase):
 
     def test_samples(self):
         rows = self.call("view")["reviews"]
-        self.assertGreater(len(rows), 300)
+        self.assertGreater(len(rows), 1300)
         self.assertTrue(all(r["sample"] for r in rows))
         self.assertEqual(set(r["hotel"] for r in rows), set(ridt.HOTELS))
         self.assertEqual(len({r["content"] for r in rows}), len(rows))
@@ -37,6 +37,21 @@ class TestRIDT(unittest.TestCase):
         for bad in ("", " ", "a" * 201, None):
             with self.assertRaises(ridt.Problem):
                 self.call("review", content=bad, hotel=ridt.HOTELS[0], preview=True)
+
+    def test_gallery_upgrade(self):
+        with sqlite3.connect(ridt.DATABASE) as db:
+            # Reconstruct an existing installation with simulated and member data.
+            db.execute("DELETE FROM reviews")
+            db.execute("DELETE FROM migrations WHERE version=2")
+            db.execute("INSERT INTO reviews VALUES (1,'Hotel Flora','2019-01-01',30,'Original',1)")
+            db.execute("INSERT INTO reviews VALUES (2,'Hotel Flora','2026-01-01',40,'Member',0)")
+            original = db.execute("SELECT * FROM reviews ORDER BY id").fetchall()
+            db.commit()
+            ridt.initialize()
+            ridt.initialize()
+            self.assertEqual(original, db.execute("SELECT * FROM reviews WHERE id<=2 ORDER BY id").fetchall())
+            self.assertEqual(db.execute("SELECT count(*) FROM reviews WHERE sample=1").fetchone()[0], 1001)
+            self.assertEqual(db.execute("SELECT count(DISTINCT hotel) FROM reviews").fetchone()[0], 13)
 
     def test_trial(self):
         admin = self.login()

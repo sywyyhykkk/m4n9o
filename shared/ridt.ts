@@ -19,7 +19,7 @@ export interface Dashboard {
   hotels: string[]
   reviews: Review[]
   accounts?: Account[]
-  logs?: { time: number, actor: string, event: string }[]
+  logs?: { id: number, time: number, actor: string, event: string }[]
 }
 
 export const moods = ['Positive', 'Neutral', 'Negative'] as const
@@ -45,4 +45,33 @@ export function frequencies(reviews: Review[]) {
     for (const word of terms(review.content)) words.set(word, (words.get(word) ?? 0) + 1)
   }
   return [...words].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+}
+
+// Keep photo assignments independent of sorting and changes to review counts.
+const covers = 'HEDJFKLABCIGM'
+export function galleryItems(hotels: string[], reviews: Review[]) {
+  const totals = new Map<string, number>()
+  for (const r of reviews) totals.set(r.hotel, (totals.get(r.hotel) ?? 0) + 1)
+  return hotels.map((name, index) => ({
+    name, photo: '/ridt/hotel' + covers[index % covers.length] + '.jpg', count: totals.get(name) ?? 0,
+  })).sort((a, b) => a.count - b.count)
+}
+
+export function dailyCounts(reviews: Review[]) {
+  const series = new Map<string, ReturnType<typeof counts>>()
+  for (const r of reviews) {
+    const day = series.get(r.date) ?? counts([])
+    day.Total++
+    day[sentiment(r)]++
+    series.set(r.date, day)
+  }
+  const dates = [...series.keys()].sort()
+  const end = dates.at(-1)
+  const recent = end
+    ? Array.from({ length: 10 }, (_, i) => {
+        const day = new Date(Date.parse(end) - (9 - i) * 86400000).toISOString().slice(0, 10)
+        return series.get(day) ?? counts([])
+      })
+    : []
+  return { dates, recent, values: dates.map(date => series.get(date)!) }
 }
