@@ -1,12 +1,19 @@
 export interface Project {
   name: string
   repository: string
-  kind?: 'game'
+  kind?: 'game' | 'dashboard'
   role: string
   url: `https://github.com/${string}` | `/${string}`
 }
 
 export const projects: Project[] = [
+  {
+    name: 'RIDT',
+    repository: 'preenet/RIDT',
+    role: 'Undergraduate project',
+    kind: 'dashboard',
+    url: '/project/ridt',
+  },
   {
     name: 'Sunset Crossing',
     repository: 'm4n9o / sunset-crossing',
